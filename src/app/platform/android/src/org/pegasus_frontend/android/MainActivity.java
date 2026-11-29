@@ -54,6 +54,7 @@ import java.util.List;
 
 
 public class MainActivity extends org.qtproject.qt5.android.bindings.QtActivity {
+    // RG Rotate immersive build trigger
     private static Activity m_self;
     private static PackageManager m_pm;
     private static int m_icon_density;
