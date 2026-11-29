@@ -88,24 +88,16 @@ public class MainActivity extends org.qtproject.qt5.android.bindings.QtActivity 
 
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        applyImmersiveMode();
-    }
-
-
-    @Override
-    public void onResume() {
-        super.onResume();
-        applyImmersiveMode();
-    }
-
-
-    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus)
-            applyImmersiveMode();
+        if (hasFocus) {
+            getWindow().getDecorView().postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    applyImmersiveMode();
+                }
+            }, 300);
+        }
     }
 
 
