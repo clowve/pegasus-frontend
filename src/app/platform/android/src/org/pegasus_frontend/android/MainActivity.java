@@ -88,14 +88,14 @@ public class MainActivity extends org.qtproject.qt5.android.bindings.QtActivity 
 
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
+    public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         applyImmersiveMode();
     }
 
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         applyImmersiveMode();
     }
