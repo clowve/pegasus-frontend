@@ -1,0 +1,1 @@
+Trigger marker for the stock Pegasus + Qt 5.15.13 Android arm64 diagnostic build.
