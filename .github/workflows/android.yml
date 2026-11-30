@@ -1,12 +1,22 @@
-name: RG Rotate A03 - Qt 5.15.13 APNG
+name: RG Rotate Dev Runtime
 
 on:
-  push:
-    branches: [rg-rotate-a03-apng]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'First migration: re-sign exact A03 APK; later: rebuild'
+        type: choice
+        options: [a03-migration, rebuild]
+        default: a03-migration
+        required: true
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: rg-rotate-dev-runtime
+  cancel-in-progress: false
 
 env:
   QT_VERSION_PRETTY: "5.15.13"
@@ -16,6 +26,7 @@ env:
 
 jobs:
   android64-qt51513:
+    if: github.ref == 'refs/heads/rg-rotate-dev-runtime' && inputs.mode == 'rebuild'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -151,6 +162,17 @@ jobs:
           make -j"$(nproc)"
           make install INSTALL_ROOT="${PWD}/installdir"
 
+      - name: Set development version in generated Android manifest
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          version=$((200000 + RUN_NUMBER))
+          manifest=src/app/android/AndroidManifest.xml
+          test -f "$manifest"
+          sed -i -E "s/android:versionCode=\"[0-9]+\"/android:versionCode=\"$version\"/; s/android:versionName=\"[^\"]+\"/android:versionName=\"rg-rotate-dev-$version\"/" "$manifest"
+          grep -F "android:versionCode=\"$version\"" "$manifest"
+
       - name: Package debug APK
         env:
           ANDROID_NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -173,17 +195,121 @@ jobs:
             sleep 30
           done
           cp installdir/build/outputs/apk/debug/installdir-debug.apk \
-            dist/RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk
+            dist/RG_Rotate_Dev_Unsigned_Input.apk
 
       - name: Verify packaged APNG and record APK checksum
         run: |
-          bash "${GITHUB_WORKSPACE}/.github/rg-rotate-a03-apng.sh" apk dist/RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk
+          bash "${GITHUB_WORKSPACE}/.github/rg-rotate-a03-apng.sh" apk dist/RG_Rotate_Dev_Unsigned_Input.apk
 
       - name: Upload diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: RG-Rotate-Pegasus-Qt51513-APNG-A03-android64
+          name: RG-Rotate-Dev-Unsigned-Input
           path: |
-            dist/RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk
+            dist/RG_Rotate_Dev_Unsigned_Input.apk
             dist/A03-build-evidence.txt
             dist/SHA256SUMS.txt
+
+  sign:
+    needs: android64-qt51513
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rg-rotate-dev-runtime' && ((inputs.mode == 'a03-migration' && needs.android64-qt51513.result == 'skipped') || (inputs.mode == 'rebuild' && needs.android64-qt51513.result == 'success')) }}
+    runs-on: ubuntu-22.04
+    environment: rg-rotate-dev-signing
+    steps:
+      - name: Download frozen A03 input (migration only)
+        if: inputs.mode == 'a03-migration'
+        uses: actions/download-artifact@v4
+        with:
+          name: RG-Rotate-Pegasus-Qt51513-APNG-A03-android64
+          run-id: 46483772806
+          github-token: ${{ github.token }}
+          path: input
+      - name: Download this run's build input
+        if: inputs.mode == 'rebuild'
+        uses: actions/download-artifact@v4
+        with:
+          name: RG-Rotate-Dev-Unsigned-Input
+          path: input
+      - name: Validate input and locate Android build tools
+        env:
+          MODE: ${{ inputs.mode }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          cd input
+          if [ "$MODE" = a03-migration ]; then
+            echo 'dec26693f6a952ce7cf2bfdff3deb5608f8e2cc23b4db709d58516312da75c16  RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk' | sha256sum -c -
+            mv RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk source.apk
+          else
+            sha256sum -c SHA256SUMS.txt
+            mv RG_Rotate_Dev_Unsigned_Input.apk source.apk
+          fi
+          cd ..
+          tools="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          if [ ! -x "$tools/apksigner" ]; then
+            sdkmanager "build-tools;35.0.0"
+          fi
+          test -x "$tools/apksigner"
+          test -x "$tools/aapt"
+          test -x "$tools/zipalign"
+          "$tools/apksigner" verify --print-certs input/source.apk
+          "$tools/zipalign" -c 4 input/source.apk
+          "$tools/aapt" dump badging input/source.apk > input/badging.txt
+          grep -F "package: name='org.pegasus_frontend.android'" input/badging.txt
+          if [ "$MODE" = rebuild ]; then
+            grep -F "versionCode='$((200000 + RUN_NUMBER))'" input/badging.txt
+          fi
+          echo "RG_BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+      - name: Sign with owner-controlled development key
+        env:
+          RG_KEY_B64: ${{ secrets.RG_DEV_KEYSTORE_B64 }}
+          RG_KEY_PASSWORD: ${{ secrets.RG_DEV_KEYSTORE_PASSWORD }}
+          RG_EXPECTED_CERT: ${{ vars.RG_DEV_CERT_SHA256 }}
+          MODE: ${{ inputs.mode }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          : "${RG_KEY_B64:?Environment keystore secret not configured}"
+          : "${RG_KEY_PASSWORD:?Environment password secret not configured}"
+          : "${RG_EXPECTED_CERT:?Environment public certificate fingerprint not configured}"
+          expected=$(printf '%s' "$RG_EXPECTED_CERT" | tr '[:upper:]' '[:lower:]' | tr -d ':[:space:]')
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          printf '%s' "$RG_KEY_B64" | base64 --decode > "$work/dev.p12"
+          unset RG_KEY_B64
+          keytool -exportcert -alias rg-rotate-dev -storetype PKCS12 -keystore "$work/dev.p12" -storepass:env RG_KEY_PASSWORD -file "$work/dev.cer"
+          actual=$(sha256sum "$work/dev.cer" | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          mkdir -p signed
+          if [ "$MODE" = a03-migration ]; then
+            output=RG_Rotate_Dev_A03_Migration_android64.apk
+          else
+            output="RG_Rotate_Dev_$((200000 + RUN_NUMBER))_android64.apk"
+          fi
+          "$RG_BUILD_TOOLS/apksigner" sign --ks "$work/dev.p12" --ks-type PKCS12 --ks-key-alias rg-rotate-dev --ks-pass env:RG_KEY_PASSWORD --key-pass env:RG_KEY_PASSWORD --out "signed/$output" input/source.apk
+          unset RG_KEY_PASSWORD
+          "$RG_BUILD_TOOLS/apksigner" verify --verbose --print-certs "signed/$output" | tee signed/signing-evidence.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $expected" signed/signing-evidence.txt
+          "$RG_BUILD_TOOLS/zipalign" -c 4 "signed/$output"
+          "$RG_BUILD_TOOLS/aapt" dump badging "signed/$output" > signed/badging.txt
+          diff -u input/badging.txt signed/badging.txt
+          python3 - input/source.apk "signed/$output" <<'PY'
+          import hashlib, re, sys, zipfile
+          def payload(p):
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None
+                  entries = [i for i in z.infolist() if not re.match(r'^META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC)|SIG-[^/]+)$', i.filename, re.I)]
+                  assert len({i.filename for i in entries}) == len(entries)
+                  return {i.filename: hashlib.sha256(z.read(i)).hexdigest() for i in entries}
+          assert payload(sys.argv[1]) == payload(sys.argv[2]), "Non-signature APK payload changed"
+          print("All non-signature APK entries byte-identical.")
+          PY
+          (cd signed; sha256sum "$output" > SHA256SUMS.txt)
+      - name: Publish verified dev-signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RG-Rotate-Dev-Signed-${{ inputs.mode }}-${{ github.run_number }}
+          path: signed/
+          if-no-files-found: error
