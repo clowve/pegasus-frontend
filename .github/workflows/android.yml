@@ -1,9 +1,12 @@
-name: Build - Android
+name: RG Rotate A03 - Qt 5.15.13 APNG
 
 on:
   push:
-  pull_request:
+    branches: [rg-rotate-a03-apng]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   QT_VERSION_PRETTY: "5.15.13"
@@ -38,7 +41,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.QT_INSTALL_DIR }}
-          key: rg-rotate-qt51513-android-arm64-v2
+          key: rg-rotate-qt51513-android-arm64-apng-a03-v1
 
       - name: Prepare Android OpenSSL bundle
         run: |
@@ -59,6 +62,7 @@ jobs:
           mkdir -p /tmp/qt51513-src "${QT_INSTALL_DIR}"
           curl -L "${QT_SOURCE_URL}" | tar xJf - -C /tmp/qt51513-src --strip-components=1
           cd /tmp/qt51513-src
+          bash "${GITHUB_WORKSPACE}/.github/rg-rotate-a03-apng.sh" patch "$PWD/qtbase/src/3rdparty/libpng"
 
           ./configure \
             -prefix "${QT_INSTALL_DIR}" \
@@ -107,6 +111,8 @@ jobs:
 
           make -j"$(nproc)"
           make install
+          install -d "${QT_INSTALL_DIR}/include/rg-rotate-apng"
+          install -m 644 qtbase/src/3rdparty/libpng/{png.h,pngconf.h,pnglibconf.h} "${QT_INSTALL_DIR}/include/rg-rotate-apng/"
 
       - name: Verify Qt runtime
         run: |
@@ -117,15 +123,16 @@ jobs:
           test -d "${QT_INSTALL_DIR}/qml/QtMultimedia"
           test -f "${QT_INSTALL_DIR}/include/QtNetwork/QSslSocket"
           test -f "${QT_INSTALL_DIR}/include/QtNetwork/qsslsocket.h"
+          bash "${GITHUB_WORKSPACE}/.github/rg-rotate-a03-apng.sh" verify "${QT_INSTALL_DIR}" "${{ steps.setup-ndk.outputs.ndk-path }}"
 
       - name: Save Qt 5.15.13 Android runtime cache
         if: steps.cache-qt.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.QT_INSTALL_DIR }}
-          key: rg-rotate-qt51513-android-arm64-v2
+          key: rg-rotate-qt51513-android-arm64-apng-a03-v1
 
-      - name: Build unchanged Pegasus against Qt 5.15.13
+      - name: Build unchanged Pegasus with its upstream APNG option
         env:
           ANDROID_NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -138,6 +145,8 @@ jobs:
           eval "${QT_INSTALL_DIR}/bin/qmake" . \
             ANDROID_ABIS=arm64-v8a \
             FORCE_QT_PNG=1 \
+            ENABLE_APNG=1 \
+            PNG_INCLUDES="${QT_INSTALL_DIR}/include/rg-rotate-apng" \
             QMAKE_CXXFLAGS+=\'-Wall -Wextra -pedantic\'
           make -j"$(nproc)"
           make install INSTALL_ROOT="${PWD}/installdir"
@@ -164,10 +173,17 @@ jobs:
             sleep 30
           done
           cp installdir/build/outputs/apk/debug/installdir-debug.apk \
-            dist/RG_Rotate_Pegasus_Stock_Qt51513_android64.apk
+            dist/RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk
+
+      - name: Verify packaged APNG and record APK checksum
+        run: |
+          bash "${GITHUB_WORKSPACE}/.github/rg-rotate-a03-apng.sh" apk dist/RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk
 
       - name: Upload diagnostic APK
         uses: actions/upload-artifact@v4
         with:
-          name: RG-Rotate-Pegasus-Stock-Qt51513-android64
-          path: dist/RG_Rotate_Pegasus_Stock_Qt51513_android64.apk
+          name: RG-Rotate-Pegasus-Qt51513-APNG-A03-android64
+          path: |
+            dist/RG_Rotate_Pegasus_Qt51513_APNG_A03_android64.apk
+            dist/A03-build-evidence.txt
+            dist/SHA256SUMS.txt
