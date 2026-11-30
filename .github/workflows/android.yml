@@ -117,7 +117,8 @@ jobs:
           test -d "${QT_INSTALL_DIR}/qml/QtQuick/Timeline"
           test -d "${QT_INSTALL_DIR}/qml/QtGraphicalEffects"
           test -d "${QT_INSTALL_DIR}/qml/QtMultimedia"
-          grep -i "openssl" "${QT_INSTALL_DIR}/mkspecs/qconfig.pri"
+          test -f "${QT_INSTALL_DIR}/include/QtNetwork/QSslSocket"
+          test -f "${QT_INSTALL_DIR}/include/QtNetwork/qsslsocket.h"
 
       - name: Save Qt 5.15.13 Android runtime cache
         if: steps.cache-qt.outputs.cache-hit != 'true'
