@@ -33,12 +33,24 @@ jobs:
             build-essential perl python3 gperf bison flex ruby \
             libgl1-mesa-dev libfontconfig1-dev libfreetype6-dev
 
-      - name: Cache Qt 5.15.13 Android runtime
+      - name: Restore Qt 5.15.13 Android runtime cache
         id: cache-qt
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.QT_INSTALL_DIR }}
-          key: rg-rotate-qt51513-android-arm64-v1
+          key: rg-rotate-qt51513-android-arm64-v2
+
+      - name: Prepare Android OpenSSL headers
+        run: |
+          set -euxo pipefail
+          sudo rm -rf /opt/rg-rotate-openssl
+          sudo mkdir -p /opt/rg-rotate-openssl
+          curl -L "${PEGASUS_TOOLS_URL}/openssl-111t_android.tar.xz" | sudo tar xJf - -C /opt/rg-rotate-openssl
+          SSL_H="$(find /opt/rg-rotate-openssl -type f -path '*/openssl/ssl.h' | head -n 1)"
+          test -n "${SSL_H}"
+          OPENSSL_INCDIR="$(dirname "$(dirname "${SSL_H}")")"
+          echo "OPENSSL_INCDIR=${OPENSSL_INCDIR}" >> "${GITHUB_ENV}"
+          echo "Using Android OpenSSL headers from: ${OPENSSL_INCDIR}"
 
       - name: Build Qt 5.15.13 for Android arm64
         if: steps.cache-qt.outputs.cache-hit != 'true'
@@ -62,6 +74,8 @@ jobs:
             -no-warnings-are-errors \
             -no-dbus \
             -opengl es2 \
+            -openssl \
+            -I "${OPENSSL_INCDIR}" \
             -no-sql-mysql \
             -skip qt3d \
             -skip qtactiveqt \
@@ -103,12 +117,18 @@ jobs:
           test -d "${QT_INSTALL_DIR}/qml/QtQuick/Timeline"
           test -d "${QT_INSTALL_DIR}/qml/QtGraphicalEffects"
           test -d "${QT_INSTALL_DIR}/qml/QtMultimedia"
+          grep -i "openssl" "${QT_INSTALL_DIR}/mkspecs/qconfig.pri"
 
-      - name: Add Pegasus APNG headers and Android OpenSSL bundle
+      - name: Save Qt 5.15.13 Android runtime cache
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.QT_INSTALL_DIR }}
+          key: rg-rotate-qt51513-android-arm64-v2
+
+      - name: Add Pegasus APNG headers
         run: |
           curl -L "${PEGASUS_TOOLS_URL}/apng_patched_headers.tar.xz" | tar xJf - -C "${QT_INSTALL_DIR}/include/"
-          sudo mkdir -p /opt
-          curl -L "${PEGASUS_TOOLS_URL}/openssl-111t_android.tar.xz" | sudo tar xJf - -C /opt/
 
       - name: Build unchanged Pegasus against Qt 5.15.13
         env:
