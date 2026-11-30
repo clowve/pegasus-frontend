@@ -1,6 +1,7 @@
 name: RG Rotate - Qt 5.15.13 stock control
 
 on:
+  push:
   pull_request:
   workflow_dispatch:
 
