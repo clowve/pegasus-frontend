@@ -40,17 +40,15 @@ jobs:
           path: ${{ env.QT_INSTALL_DIR }}
           key: rg-rotate-qt51513-android-arm64-v2
 
-      - name: Prepare Android OpenSSL headers
+      - name: Prepare Android OpenSSL bundle
         run: |
           set -euxo pipefail
-          sudo rm -rf /opt/rg-rotate-openssl
-          sudo mkdir -p /opt/rg-rotate-openssl
-          curl -L "${PEGASUS_TOOLS_URL}/openssl-111t_android.tar.xz" | sudo tar xJf - -C /opt/rg-rotate-openssl
-          SSL_H="$(find /opt/rg-rotate-openssl -type f -path '*/openssl/ssl.h' | head -n 1)"
-          test -n "${SSL_H}"
-          OPENSSL_INCDIR="$(dirname "$(dirname "${SSL_H}")")"
-          echo "OPENSSL_INCDIR=${OPENSSL_INCDIR}" >> "${GITHUB_ENV}"
-          echo "Using Android OpenSSL headers from: ${OPENSSL_INCDIR}"
+          sudo rm -rf /opt/openssl-111t_android-arm /opt/openssl-111t_android-arm64 /opt/openssl-111t_android-x86 /opt/openssl-111t_android-x86_64
+          curl -L "${PEGASUS_TOOLS_URL}/openssl-111t_android.tar.xz" | sudo tar xJf - -C /opt/
+          test -f /opt/openssl-111t_android-arm64/include/openssl/ssl.h
+          test -f /opt/openssl-111t_android-arm64/lib/libssl.so
+          test -f /opt/openssl-111t_android-arm64/lib/libcrypto.so
+          echo "OPENSSL_INCDIR=/opt/openssl-111t_android-arm64/include" >> "${GITHUB_ENV}"
 
       - name: Build Qt 5.15.13 for Android arm64
         if: steps.cache-qt.outputs.cache-hit != 'true'
@@ -127,10 +125,6 @@ jobs:
           path: ${{ env.QT_INSTALL_DIR }}
           key: rg-rotate-qt51513-android-arm64-v2
 
-      - name: Add Pegasus APNG headers
-        run: |
-          curl -L "${PEGASUS_TOOLS_URL}/apng_patched_headers.tar.xz" | tar xJf - -C "${QT_INSTALL_DIR}/include/"
-
       - name: Build unchanged Pegasus against Qt 5.15.13
         env:
           ANDROID_NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -142,7 +136,6 @@ jobs:
           mkdir -p dist
           "${QT_INSTALL_DIR}/bin/qmake" --version
           eval "${QT_INSTALL_DIR}/bin/qmake" . \
-            ENABLE_APNG=1 \
             ANDROID_ABIS=arm64-v8a \
             FORCE_QT_PNG=1 \
             QMAKE_CXXFLAGS+=\'-Wall -Wextra -pedantic\'
