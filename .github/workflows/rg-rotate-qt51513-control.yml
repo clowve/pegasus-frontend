@@ -1,0 +1,158 @@
+name: RG Rotate - Qt 5.15.13 stock control
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  QT_VERSION_PRETTY: "5.15.13"
+  QT_INSTALL_DIR: "/home/runner/Qt/qt51513_android"
+  QT_SOURCE_URL: "https://download.qt.io/archive/qt/5.15/5.15.13/single/qt-everywhere-opensource-src-5.15.13.tar.xz"
+  PEGASUS_TOOLS_URL: "https://github.com/mmatyas/pegasus-frontend/releases/download/alpha1"
+
+jobs:
+  android64-qt51513:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r21e
+
+      - name: Install Qt build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential perl python3 gperf bison flex ruby \
+            libgl1-mesa-dev libfontconfig1-dev libfreetype6-dev
+
+      - name: Cache Qt 5.15.13 Android runtime
+        id: cache-qt
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.QT_INSTALL_DIR }}
+          key: rg-rotate-qt51513-android-arm64-v1
+
+      - name: Build Qt 5.15.13 for Android arm64
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/qt51513-src "${QT_INSTALL_DIR}"
+          curl -L "${QT_SOURCE_URL}" | tar xJf - -C /tmp/qt51513-src --strip-components=1
+          cd /tmp/qt51513-src
+
+          ./configure \
+            -prefix "${QT_INSTALL_DIR}" \
+            -opensource -confirm-license -release \
+            -xplatform android-clang \
+            -android-sdk "${ANDROID_SDK_ROOT}" \
+            -android-ndk "${ANDROID_NDK_ROOT}" \
+            -android-ndk-host linux-x86_64 \
+            -android-abis arm64-v8a \
+            -nomake tests -nomake examples \
+            -no-warnings-are-errors \
+            -no-dbus \
+            -opengl es2 \
+            -no-sql-mysql \
+            -skip qt3d \
+            -skip qtactiveqt \
+            -skip qtcanvas3d \
+            -skip qtcharts \
+            -skip qtconnectivity \
+            -skip qtdatavis3d \
+            -skip qtdoc \
+            -skip qtlocation \
+            -skip qtlottie \
+            -skip qtnetworkauth \
+            -skip qtpurchasing \
+            -skip qtquick3d \
+            -skip qtremoteobjects \
+            -skip qtscript \
+            -skip qtscxml \
+            -skip qtsensors \
+            -skip qtserialbus \
+            -skip qtserialport \
+            -skip qtspeech \
+            -skip qtvirtualkeyboard \
+            -skip qtwayland \
+            -skip qtwebchannel \
+            -skip qtwebengine \
+            -skip qtwebglplugin \
+            -skip qtwebsockets \
+            -skip qtwebview \
+            -skip qtwinextras \
+            -skip qtx11extras \
+            -skip qtxmlpatterns
+
+          make -j"$(nproc)"
+          make install
+
+      - name: Verify Qt runtime
+        run: |
+          "${QT_INSTALL_DIR}/bin/qmake" --version
+          test -x "${QT_INSTALL_DIR}/bin/androiddeployqt"
+          test -d "${QT_INSTALL_DIR}/qml/QtQuick/Timeline"
+          test -d "${QT_INSTALL_DIR}/qml/QtGraphicalEffects"
+          test -d "${QT_INSTALL_DIR}/qml/QtMultimedia"
+
+      - name: Add Pegasus APNG headers and Android OpenSSL bundle
+        run: |
+          curl -L "${PEGASUS_TOOLS_URL}/apng_patched_headers.tar.xz" | tar xJf - -C "${QT_INSTALL_DIR}/include/"
+          sudo mkdir -p /opt
+          curl -L "${PEGASUS_TOOLS_URL}/openssl-111t_android.tar.xz" | sudo tar xJf - -C /opt/
+
+      - name: Build unchanged Pegasus against Qt 5.15.13
+        env:
+          ANDROID_NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_LATEST_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euxo pipefail
+          mkdir -p dist
+          "${QT_INSTALL_DIR}/bin/qmake" --version
+          eval "${QT_INSTALL_DIR}/bin/qmake" . \
+            ENABLE_APNG=1 \
+            ANDROID_ABIS=arm64-v8a \
+            FORCE_QT_PNG=1 \
+            QMAKE_CXXFLAGS+=\'-Wall -Wextra -pedantic\'
+          make -j"$(nproc)"
+          make install INSTALL_ROOT="${PWD}/installdir"
+
+      - name: Package debug APK
+        env:
+          ANDROID_NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_LATEST_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euxo pipefail
+          for attempt in 1 2 3; do
+            if "${QT_INSTALL_DIR}/bin/androiddeployqt" \
+              --input src/app/android-pegasus-fe-deployment-settings.json \
+              --output "${PWD}/installdir" \
+              --android-platform android-30 \
+              --gradle; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              exit 14
+            fi
+            sleep 30
+          done
+          cp installdir/build/outputs/apk/debug/installdir-debug.apk \
+            dist/RG_Rotate_Pegasus_Stock_Qt51513_android64.apk
+
+      - name: Upload diagnostic APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RG-Rotate-Pegasus-Stock-Qt51513-android64
+          path: dist/RG_Rotate_Pegasus_Stock_Qt51513_android64.apk
