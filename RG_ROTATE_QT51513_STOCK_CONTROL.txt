@@ -1,0 +1,1 @@
+Trigger marker for stock Pegasus built against Qt 5.15.13 on Android arm64.
