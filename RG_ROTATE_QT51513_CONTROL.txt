@@ -1,0 +1,1 @@
+Diagnostic-only branch marker. Pegasus source is unchanged. Runtime under test: Qt 5.15.13, Android arm64.
